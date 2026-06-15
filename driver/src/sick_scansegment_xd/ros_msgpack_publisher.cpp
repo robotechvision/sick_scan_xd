@@ -292,10 +292,12 @@ sick_scansegment_xd::RosMsgpackPublisher::RosMsgpackPublisher(const std::string&
     rosGetParam(m_node, "ros_qos", qos_val);
     if (qos_val >= 0)
         qos = qos_converter.convert(qos_val);
-	  m_publisher_laserscan_segment = create_publisher<ros_sensor_msgs::LaserScan>(config.publish_laserscan_segment_topic, qos);
-	  ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan segment messages on topic \"" << m_publisher_laserscan_segment->get_topic_name() << "\"");
-    m_publisher_laserscan_360 = create_publisher<ros_sensor_msgs::LaserScan>(config.publish_laserscan_fullframe_topic, qos);
-    ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan fullframe messages on topic \"" << m_publisher_laserscan_360->get_topic_name() << "\"");
+	if (config.laserscan_enable) {
+		m_publisher_laserscan_segment = create_publisher<ros_sensor_msgs::LaserScan>(config.publish_laserscan_segment_topic, qos);
+		ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan segment messages on topic \"" << m_publisher_laserscan_segment->get_topic_name() << "\"");
+		m_publisher_laserscan_360 = create_publisher<ros_sensor_msgs::LaserScan>(config.publish_laserscan_fullframe_topic, qos);
+		ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan fullframe messages on topic \"" << m_publisher_laserscan_360->get_topic_name() << "\"");
+	}
 		if (config.imu_enable)
 		{
 			if (imu_topic[0] != '/')
@@ -311,10 +313,12 @@ sick_scansegment_xd::RosMsgpackPublisher::RosMsgpackPublisher(const std::string&
     rosGetParam(m_node, "ros_qos", qos_val);
     if (qos_val >= 0)
         qos = qos_val;
-    m_publisher_laserscan_segment = m_node->advertise<ros_sensor_msgs::LaserScan>(config.publish_laserscan_segment_topic, qos);
-	  ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan segment messages on topic \"" << config.publish_laserscan_segment_topic << "\"");
-    m_publisher_laserscan_360 = m_node->advertise<ros_sensor_msgs::LaserScan>(config.publish_laserscan_fullframe_topic, qos);
-    ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan fullframe messages on topic \"" << config.publish_laserscan_fullframe_topic << "\"");
+    if (config.laserscan_enable) {
+		m_publisher_laserscan_segment = m_node->advertise<ros_sensor_msgs::LaserScan>(config.publish_laserscan_segment_topic, qos);
+		ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan segment messages on topic \"" << config.publish_laserscan_segment_topic << "\"");
+		m_publisher_laserscan_360 = m_node->advertise<ros_sensor_msgs::LaserScan>(config.publish_laserscan_fullframe_topic, qos);
+		ROS_INFO_STREAM("RosMsgpackPublisher: publishing LaserScan fullframe messages on topic \"" << config.publish_laserscan_fullframe_topic << "\"");
+    }
 
 		if (config.imu_enable)
 		{
@@ -537,13 +541,17 @@ public:
 			// assert((uint64_t)lidar_sec * 1000000 + (uint64_t)lidar_nsec / 1000 == point.lidar_timestamp_microsec);
 		}
 		ring = point.layer;
+		intensity_u8 = static_cast<uint8_t>(i < 0.f ? 0 : i > 255.f ? 255 : i);
+		channel_u16  = static_cast<uint16_t>(static_cast<uint8_t>(ring));
 	}
 	// Additional fields for customized point clouds:
   uint32_t time_offset_nanosec = 0; // field "t": 4 byte time offset of a scan point in nano seconds relative to the timestamp in the point cloud header, used by rtabmap for deskewing
 	float time_offset_sec = 0; // field "ts": time offset in seconds (otherwise identical to field "t")
   uint32_t lidar_sec = 0;    // field "lidar_sec": 4 byte seconds part of the lidar timestamp in microseconds (lidar time), lidar_sec = (uint32_t)(lidar_timestamp_microsec / 1000000)
   uint32_t lidar_nsec = 0;   // field "lidar_nsec": 4 byte nano seconds part of the lidar timestamp in microseconds (lidar time), lidar_nsec = (uint32_t)(1000 * (lidar_timestamp_microsec % 1000000))
-	int8_t ring = 0;           // field "ring": 1 byte layer id, identical to field "layer"
+	int8_t   ring = 0;         // field "ring": 1 byte layer id, identical to field "layer"
+	uint8_t  intensity_u8 = 0; // field "intensity": i clamped to [0,255] for Autoware PointXYZIRC/PointXYZIRCAEDT
+	uint16_t channel_u16 = 0;  // field "channel": ring zero-extended to uint16 for Autoware PointXYZIRC/PointXYZIRCAEDT
 };
 
 /*
@@ -569,7 +577,7 @@ void sick_scansegment_xd::RosMsgpackPublisher::convertPointsToCustomizedFieldsCl
   // set pointcloud field properties
 	CustomizedPointXYZRAEI32f dummy_lidar_point;
   std::vector<PointCloudFieldProperty> field_properties;
-	field_properties.reserve(12);
+	field_properties.reserve(16);
 	if (pointcloud_cfg.fieldEnabled("x"))
 	  field_properties.push_back(PointCloudFieldProperty("x", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.x - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("y"))
@@ -578,14 +586,24 @@ void sick_scansegment_xd::RosMsgpackPublisher::convertPointsToCustomizedFieldsCl
 	  field_properties.push_back(PointCloudFieldProperty("z", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.z - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("i"))
 	  field_properties.push_back(PointCloudFieldProperty("intensity", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.i - (uint8_t*)&dummy_lidar_point));
+	if (pointcloud_cfg.fieldEnabled("intensity"))
+	  field_properties.push_back(PointCloudFieldProperty("intensity", PointField::UINT8, sizeof(uint8_t), (uint8_t*)&dummy_lidar_point.intensity_u8 - (uint8_t*)&dummy_lidar_point));
+	if (pointcloud_cfg.fieldEnabled("return_type"))
+	  field_properties.push_back(PointCloudFieldProperty("return_type", PointField::UINT8, sizeof(uint8_t), (uint8_t*)&dummy_lidar_point.echo - (uint8_t*)&dummy_lidar_point));
+	if (pointcloud_cfg.fieldEnabled("channel"))
+	  field_properties.push_back(PointCloudFieldProperty("channel", PointField::UINT16, sizeof(uint16_t), (uint8_t*)&dummy_lidar_point.channel_u16 - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("range"))
 	  field_properties.push_back(PointCloudFieldProperty("range", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.range - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("azimuth"))
 	  field_properties.push_back(PointCloudFieldProperty("azimuth", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.azimuth - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("elevation"))
 	  field_properties.push_back(PointCloudFieldProperty("elevation", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.elevation - (uint8_t*)&dummy_lidar_point));
+	if (pointcloud_cfg.fieldEnabled("distance"))
+	  field_properties.push_back(PointCloudFieldProperty("distance", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.range - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("t"))
 	  field_properties.push_back(PointCloudFieldProperty("t", PointField::UINT32, sizeof(uint32_t), (uint8_t*)&dummy_lidar_point.time_offset_nanosec - (uint8_t*)&dummy_lidar_point));
+	if (pointcloud_cfg.fieldEnabled("time_stamp"))
+	  field_properties.push_back(PointCloudFieldProperty("time_stamp", PointField::UINT32, sizeof(uint32_t), (uint8_t*)&dummy_lidar_point.time_offset_nanosec - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("ts"))
 	  field_properties.push_back(PointCloudFieldProperty("ts", PointField::FLOAT32, sizeof(float), (uint8_t*)&dummy_lidar_point.time_offset_sec - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("lidar_sec"))
@@ -1036,7 +1054,8 @@ void sick_scansegment_xd::RosMsgpackPublisher::HandleMsgPackData(const sick_scan
 				// publish 360 degree Laserscan message
 				LaserScanMsgMap laser_scan_msg_map; // laser_scan_msg_map[echo][layer] := LaserScan message given echo (Multiscan136: max 3 echos) and layer index (Multiscan136: 16 layer)
 				convertPointsToLaserscanMsg(m_points_collector.timestamp_sec, m_points_collector.timestamp_nsec, m_points_collector.lidar_points, m_points_collector.total_point_count, laser_scan_msg_map, m_frame_id, true);
-				publishLaserScanMsg(m_node, m_publisher_laserscan_360, laser_scan_msg_map, std::max(1, (int)echo_count), -1);
+				if (m_publisher_laserscan_360)
+					publishLaserScanMsg(m_node, m_publisher_laserscan_360, laser_scan_msg_map, std::max(1, (int)echo_count), -1);
 			}
 			// Start a new 360 degree collection
 			m_points_collector = SegmentPointsCollector(telegram_cnt);
@@ -1113,7 +1132,8 @@ void sick_scansegment_xd::RosMsgpackPublisher::HandleMsgPackData(const sick_scan
 #else
 	LaserScanMsgMap laser_scan_msg_map; // laser_scan_msg_map[echo][layer] := LaserScan message given echo (Multiscan136: max 3 echos) and layer index (Multiscan136: 16 layer)
 	convertPointsToLaserscanMsg(msgpack_data.timestamp_sec, msgpack_data.timestamp_nsec, lidar_points, total_point_count, laser_scan_msg_map, m_frame_id, false);
-	publishLaserScanMsg(m_node, m_publisher_laserscan_segment, laser_scan_msg_map, std::max(1, (int)echo_count), segment_idx);
+	if (m_publisher_laserscan_segment)
+		publishLaserScanMsg(m_node, m_publisher_laserscan_segment, laser_scan_msg_map, std::max(1, (int)echo_count), segment_idx);
 #endif
 }
 
