@@ -53,6 +53,9 @@
  */
 #include <climits>
 
+#if defined __ROS_VERSION && __ROS_VERSION > 1
+#include "autoware/point_types/types.hpp"
+#endif
 #include <sick_scan/sick_generic_callback.h>
 #include "sick_scansegment_xd/compact_parser.h"
 #include "sick_scansegment_xd/ros_msgpack_publisher.h"
@@ -530,9 +533,9 @@ class CustomizedPointXYZRAEI32f : public sick_scansegment_xd::PointXYZRAEI32f
 {
 public:
   CustomizedPointXYZRAEI32f() : sick_scansegment_xd::PointXYZRAEI32f() {}
-  CustomizedPointXYZRAEI32f(uint32_t timestamp_sec, uint32_t timestamp_nsec, uint64_t lidar_timestamp_start_microsec, const sick_scansegment_xd::PointXYZRAEI32f& point) : sick_scansegment_xd::PointXYZRAEI32f(point) 
+  CustomizedPointXYZRAEI32f(uint32_t timestamp_sec, uint32_t timestamp_nsec, uint64_t lidar_timestamp_start_microsec, const sick_scansegment_xd::PointXYZRAEI32f& point, int echo_filter = 1) : sick_scansegment_xd::PointXYZRAEI32f(point)
 	{
-		if (point.lidar_timestamp_microsec > lidar_timestamp_start_microsec) 
+		if (point.lidar_timestamp_microsec > lidar_timestamp_start_microsec)
 		{
 		  time_offset_nanosec = (uint32_t)(1000 * (point.lidar_timestamp_microsec - lidar_timestamp_start_microsec));
 			time_offset_sec = (float)(1.0e-6 * (point.lidar_timestamp_microsec - lidar_timestamp_start_microsec));
@@ -543,6 +546,13 @@ public:
 		ring = point.layer;
 		intensity_u8 = static_cast<uint8_t>(i < 0.f ? 0 : i > 255.f ? 255 : i);
 		channel_u16  = static_cast<uint16_t>(static_cast<uint8_t>(ring));
+#if defined __ROS_VERSION && __ROS_VERSION > 1
+		// echo_filter: 0=first only, 1=all echoes, 2=last only.
+		if (echo_filter == 2) 
+			return_type_u8 = static_cast<uint8_t>(autoware::point_types::ReturnType::SINGLE_LAST);
+		else
+			return_type_u8 = static_cast<uint8_t>(autoware::point_types::ReturnType::INVALID);
+#endif
 	}
 	// Additional fields for customized point clouds:
   uint32_t time_offset_nanosec = 0; // field "t": 4 byte time offset of a scan point in nano seconds relative to the timestamp in the point cloud header, used by rtabmap for deskewing
@@ -552,6 +562,7 @@ public:
 	int8_t   ring = 0;         // field "ring": 1 byte layer id, identical to field "layer"
 	uint8_t  intensity_u8 = 0; // field "intensity": i clamped to [0,255] for Autoware PointXYZIRC/PointXYZIRCAEDT
 	uint16_t channel_u16 = 0;  // field "channel": ring zero-extended to uint16 for Autoware PointXYZIRC/PointXYZIRCAEDT
+	uint8_t  return_type_u8 = 0; // field "return_type": Autoware ReturnType enum value mapped from echo index
 };
 
 /*
@@ -589,7 +600,7 @@ void sick_scansegment_xd::RosMsgpackPublisher::convertPointsToCustomizedFieldsCl
 	if (pointcloud_cfg.fieldEnabled("intensity"))
 	  field_properties.push_back(PointCloudFieldProperty("intensity", PointField::UINT8, sizeof(uint8_t), (uint8_t*)&dummy_lidar_point.intensity_u8 - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("return_type"))
-	  field_properties.push_back(PointCloudFieldProperty("return_type", PointField::UINT8, sizeof(uint8_t), (uint8_t*)&dummy_lidar_point.echo - (uint8_t*)&dummy_lidar_point));
+	  field_properties.push_back(PointCloudFieldProperty("return_type", PointField::UINT8, sizeof(uint8_t), (uint8_t*)&dummy_lidar_point.return_type_u8 - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("channel"))
 	  field_properties.push_back(PointCloudFieldProperty("channel", PointField::UINT16, sizeof(uint16_t), (uint8_t*)&dummy_lidar_point.channel_u16 - (uint8_t*)&dummy_lidar_point));
 	if (pointcloud_cfg.fieldEnabled("range"))
@@ -649,7 +660,7 @@ void sick_scansegment_xd::RosMsgpackPublisher::convertPointsToCustomizedFieldsCl
   {
     for (int point_idx = 0; point_cnt < max_number_of_points && point_idx < lidar_points[echo_idx].size(); point_idx++)
     {
-			CustomizedPointXYZRAEI32f cur_lidar_point(timestamp_sec, timestamp_nsec, lidar_timestamp_start_microsec, lidar_points[echo_idx][point_idx]);
+			CustomizedPointXYZRAEI32f cur_lidar_point(timestamp_sec, timestamp_nsec, lidar_timestamp_start_microsec, lidar_points[echo_idx][point_idx], m_host_FREchoFilter);
 			if (pointcloud_cfg.pointEnabled(cur_lidar_point))
 			{
 				size_t pointcloud_offset = point_cnt * pointcloud_msg.point_step; // offset in bytes in pointcloud_msg.data (destination)

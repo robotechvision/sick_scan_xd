@@ -315,6 +315,7 @@ if(ROS_VERSION EQUAL 2)
     find_package(tf2 REQUIRED)
     find_package(tf2_ros REQUIRED)
     find_package(visualization_msgs REQUIRED)
+    find_package(autoware_point_types REQUIRED)
     if(${ENABLE_EMULATOR} OR ENABLE_EMULATOR EQUAL ON)
         set(ROSIDL_EMULATOR_FILES
             # emulator messages
@@ -748,6 +749,7 @@ if(ROS_VERSION EQUAL 2)
         "tf2_ros"
         "${diagnostic_updater_pkg}"
         ${LDMRS_TARGET_DEPENDENCIES}
+        "autoware_point_types"
     )
 
     ament_target_dependencies(
@@ -762,6 +764,7 @@ if(ROS_VERSION EQUAL 2)
         "tf2_ros"
         "${diagnostic_updater_pkg}"
         ${LDMRS_TARGET_DEPENDENCIES}
+        "autoware_point_types"
     )
 
     ament_target_dependencies(
@@ -776,6 +779,7 @@ if(ROS_VERSION EQUAL 2)
         "tf2_ros"
         "${diagnostic_updater_pkg}"
         ${LDMRS_TARGET_DEPENDENCIES}
+        "autoware_point_types"
     )
 
     if(EXISTS "/opt/ros/eloquent" OR EXISTS "/opt/ros/foxy" OR EXISTS "/opt/ros/galactic") # rosidl_typesupport for ROS2 eloquent, foxy, galaxy
